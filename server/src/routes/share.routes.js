@@ -1,10 +1,36 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import archiver from 'archiver';
 import { getSession, deleteSession } from '../services/session.service.js';
 import { generatePresignedGetUrl, getFileStream, deleteFilesFromS3 } from '../services/s3.service.js';
 import { isValidUuid, sanitizeRelativePath } from '../utils/validation.js';
 
 const router = Router();
+const BURN_GRACE_MS = 5 * 60 * 1000;
+
+function tokensMatch(provided, expected) {
+    if (typeof provided !== 'string' || typeof expected !== 'string') return false;
+    const a = Buffer.from(provided);
+    const b = Buffer.from(expected);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function initiateBurn(session, uuid) {
+    if (session.isBurning) return;
+    session.isBurning = true;
+    session.burnToken = crypto.randomBytes(24).toString('hex');
+    console.log(`[BURN] Session ${uuid} opened. Initiating 5-minute self-destruct sequence...`);
+
+    session.burnTimer = setTimeout(async () => {
+        console.log(`[BURN] Executing hard delete for session ${uuid}`);
+        deleteSession(uuid);
+        const keys = session.files.map(f => f.s3Key);
+        await deleteFilesFromS3(keys);
+    }, BURN_GRACE_MS);
+    if (typeof session.burnTimer.unref === 'function') {
+        session.burnTimer.unref();
+    }
+}
 
 router.param('uuid', (req, res, next, uuid) => {
     if (!isValidUuid(uuid)) {
@@ -16,8 +42,6 @@ router.param('uuid', (req, res, next, uuid) => {
 /**
  * GET /api/share/:uuid
  * Retrieve share metadata and pre-signed download URLs.
- *
- * Response: { sessionId, files, totalSize, createdAt, expiresAt, remainingSeconds }
  */
 router.get('/:uuid', async (req, res, next) => {
     try {
@@ -41,18 +65,12 @@ router.get('/:uuid', async (req, res, next) => {
                     message: 'This secure link has already been opened by a recipient and has successfully self-destructed.',
                 });
             }
-
-            // Mark as burning and start 5-minute countdown for ZIP/File downloads to finish
-            session.isBurning = true;
-            console.log(`[BURN] Session ${uuid} opened. Initiating 5-minute self-destruct sequence...`);
-
-            setTimeout(async () => {
-                console.log(`[BURN] Executing hard delete for session ${uuid}`);
-                deleteSession(uuid);
-                const keys = session.files.map(f => f.s3Key);
-                await deleteFilesFromS3(keys);
-            }, 5 * 60 * 1000); // 5 minutes is generous enough for a 20MB download
+            initiateBurn(session, uuid);
         }
+
+        const urlTtlSeconds = session.burnAfterReading
+            ? Math.max(1, Math.min(remainingSeconds, Math.floor(BURN_GRACE_MS / 1000)))
+            : Math.max(1, remainingSeconds);
 
         // Generate pre-signed GET URLs for each file
         const files = await Promise.all(
@@ -60,7 +78,7 @@ router.get('/:uuid', async (req, res, next) => {
                 const downloadUrl = await generatePresignedGetUrl(
                     fileEntry.s3Key,
                     fileEntry.name,
-                    remainingSeconds
+                    urlTtlSeconds
                 );
                 return {
                     name: fileEntry.name,
@@ -80,6 +98,7 @@ router.get('/:uuid', async (req, res, next) => {
             createdAt: session.createdAt.toISOString(),
             expiresAt: new Date(session.expiresAt).toISOString(),
             remainingSeconds,
+            ...(session.burnToken && { burnToken: session.burnToken }),
         });
     } catch (error) {
         next(error);
@@ -102,46 +121,82 @@ router.get('/:uuid/download', async (req, res, next) => {
             });
         }
 
-        // If it's a burn-after-reading link being downloaded directly without viewing the page first
-        if (session.burnAfterReading && !session.isBurning) {
-            session.isBurning = true;
-            console.log(`[BURN] Session ${uuid} ZIP downloaded directly. Initiating 5-minute self-destruct sequence...`);
-            setTimeout(async () => {
-                deleteSession(uuid);
-                const keys = session.files.map(f => f.s3Key);
-                await deleteFilesFromS3(keys);
-            }, 5 * 60 * 1000);
+        if (session.burnAfterReading) {
+            if (session.isBurning) {
+                if (session.zipDownloaded || !tokensMatch(req.query.token, session.burnToken)) {
+                    return res.status(410).json({
+                        error: 'Gone',
+                        message: 'This secure link has already been consumed and self-destructed.',
+                    });
+                }
+                session.zipDownloaded = true;
+            } else {
+                initiateBurn(session, uuid);
+                session.zipDownloaded = true;
+            }
         }
 
         const archiveName = `VillenShare_${uuid.substring(0, 8)}.zip`;
-        res.attachment(archiveName);
-        res.setHeader('Content-Type', 'application/zip');
-
-        // Level 0: Store only, no compression (faster, prevents damage to files)
         const archive = archiver('zip', {
             zlib: { level: 0 },
         });
 
+        let aborted = false;
+        const activeStreams = new Set();
+
+        const abortTransfer = () => {
+            if (aborted) return;
+            aborted = true;
+            archive.abort();
+            for (const s of activeStreams) {
+                if (typeof s.destroy === 'function') s.destroy();
+            }
+            activeStreams.clear();
+        };
+
+        res.on('close', () => {
+            if (!res.writableEnded) {
+                abortTransfer();
+            }
+        });
+
         archive.on('error', (err) => {
             console.error('[Archive Error]:', err);
+            abortTransfer();
             if (!res.headersSent) {
                 res.status(500).json({ error: 'Internal Server Error', message: 'Failed to create archive.' });
             }
         });
 
-        // Pipe the archive output to the response directly
-        archive.pipe(res);
-
-        // Stream each file from S3 into the archive using sanitized paths
+        // Pre-fetch S3 streams before sending attachment headers so total failure does not send a broken 200 ZIP
+        const preparedStreams = [];
         for (const file of session.files) {
+            if (aborted) break;
             try {
                 const safeEntryPath = sanitizeRelativePath(file.relativePath, file.name);
                 const stream = await getFileStream(file.s3Key);
-                archive.append(stream, { name: safeEntryPath });
+                activeStreams.add(stream);
+                preparedStreams.push({ stream, name: safeEntryPath });
             } catch (fileErr) {
-                console.error(`Failed to stream file ${file.relativePath}:`, fileErr);
-                // Continue zipping the rest even if one file fails
+                console.error(`Failed to fetch file ${file.relativePath}:`, fileErr);
             }
+        }
+
+        if (aborted) return;
+
+        if (preparedStreams.length === 0) {
+            return res.status(502).json({
+                error: 'Bad Gateway',
+                message: 'Files could not be retrieved from storage. Upload may still be in progress or expired.',
+            });
+        }
+
+        res.attachment(archiveName);
+        res.setHeader('Content-Type', 'application/zip');
+        archive.pipe(res);
+
+        for (const { stream, name } of preparedStreams) {
+            archive.append(stream, { name });
         }
 
         await archive.finalize();

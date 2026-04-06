@@ -83,6 +83,9 @@ export function createSession(files, burnAfterReading = false) {
         fileCount: sanitizedFiles.length,
         burnAfterReading,
         isBurning: false,
+        burnToken: null,
+        zipDownloaded: false,
+        burnTimer: null,
     };
 
     sessions.set(sessionId, sessionData);
@@ -113,6 +116,11 @@ export function getSession(uuid) {
  * @param {string} uuid
  */
 export function deleteSession(uuid) {
+    const session = sessions.get(uuid);
+    if (session?.burnTimer) {
+        clearTimeout(session.burnTimer);
+        session.burnTimer = null;
+    }
     sessions.delete(uuid);
 }
 

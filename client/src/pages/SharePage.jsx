@@ -124,7 +124,11 @@ export default function SharePage() {
                     {shareData.fileCount > 1 && (
                         <div className="mb-6 flex justify-end">
                             <a
-                                href={`/api/share/${uuid}/download`}
+                                href={
+                                    shareData.burnToken
+                                        ? `/api/share/${uuid}/download?token=${encodeURIComponent(shareData.burnToken)}`
+                                        : `/api/share/${uuid}/download`
+                                }
                                 className="btn-accent py-2.5 px-5 text-sm inline-flex items-center gap-2"
                             >
                                 <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

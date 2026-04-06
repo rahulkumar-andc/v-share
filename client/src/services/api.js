@@ -70,23 +70,36 @@ export function uploadFileToS3(presignedUrl, file, onProgress, signal) {
     });
 }
 
+const inFlightShares = new Map();
+
 /**
- * Fetch share metadata.
+ * Fetch share metadata (deduplicates concurrent StrictMode mounts).
  * @param {string} uuid - Session UUID.
- * @returns {Promise<{sessionId, files, totalSize, fileCount, createdAt, expiresAt, remainingSeconds}>}
+ * @returns {Promise<{sessionId, files, totalSize, fileCount, createdAt, expiresAt, remainingSeconds, burnToken?}>}
  */
 export async function getShare(uuid) {
-    const response = await fetch(`${API_BASE}/share/${uuid}`);
-
-    if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        if (response.status === 404) {
-            throw new Error(data.message || 'This share link has expired or does not exist.');
-        }
-        throw new Error(data.message || `Failed to load share (${response.status})`);
+    if (inFlightShares.has(uuid)) {
+        return inFlightShares.get(uuid);
     }
 
-    return response.json();
+    const reqPromise = (async () => {
+        const response = await fetch(`${API_BASE}/share/${uuid}`);
+
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            if (response.status === 404) {
+                throw new Error(data.message || 'This share link has expired or does not exist.');
+            }
+            throw new Error(data.message || `Failed to load share (${response.status})`);
+        }
+
+        return response.json();
+    })().finally(() => {
+        setTimeout(() => inFlightShares.delete(uuid), 250);
+    });
+
+    inFlightShares.set(uuid, reqPromise);
+    return reqPromise;
 }
 
 export default { initUpload, uploadFileToS3, getShare };
