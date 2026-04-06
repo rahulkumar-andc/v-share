@@ -3,9 +3,13 @@ import os
 import sys
 
 def run_ssh_command(command):
-    key_path = "/home/villen/Downloads/villenshare.pem"
-    user_host = "ubuntu@100.54.65.225"
-    
+    key_path = os.environ.get("SSH_KEY_PATH")
+    user_host = os.environ.get("EC2_HOST")
+
+    if not key_path or not user_host:
+        print("Error: Set SSH_KEY_PATH and EC2_HOST environment variables.")
+        return
+
     # Check if key exists
     if not os.path.exists(key_path):
         print(f"Error: Key file not found at {key_path}")
@@ -19,10 +23,10 @@ def run_ssh_command(command):
         print(f"Warning: Could not set permissions on key file: {e}")
 
     ssh_cmd = [
-        "ssh", 
-        "-i", key_path, 
-        "-o", "StrictHostKeyChecking=no", 
-        user_host, 
+        "ssh",
+        "-i", key_path,
+        "-o", "StrictHostKeyChecking=accept-new",
+        user_host,
         command
     ]
     

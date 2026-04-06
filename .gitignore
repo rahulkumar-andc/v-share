@@ -7,10 +7,12 @@ node_modules/
 client/dist/
 build/
 
-# Environment variables
+# Environment variables & keys
 .env
 .env.local
 .env.*.local
+*.pem
+*.key
 
 # Logs
 *.log

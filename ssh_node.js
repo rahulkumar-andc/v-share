@@ -1,9 +1,14 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 
-const keyPath = '/home/villen/Downloads/villenshare.pem';
-const userHost = 'ubuntu@100.54.65.225';
+const keyPath = process.env.SSH_KEY_PATH;
+const userHost = process.env.EC2_HOST;
 const command = process.argv[2] || 'ls -la';
+
+if (!keyPath || !userHost) {
+    console.error('Error: Set SSH_KEY_PATH and EC2_HOST environment variables.');
+    process.exit(1);
+}
 
 console.log(`Checking if key exists at ${keyPath}...`);
 if (!fs.existsSync(keyPath)) {
@@ -23,7 +28,7 @@ console.log(`Spawning SSH: ssh -i ${keyPath} ${userHost} "${command}"`);
 
 const child = spawn('ssh', [
     '-i', keyPath,
-    '-o', 'StrictHostKeyChecking=no',
+    '-o', 'StrictHostKeyChecking=accept-new',
     userHost,
     command
 ], {

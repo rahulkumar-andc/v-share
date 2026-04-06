@@ -1,14 +1,18 @@
 const { spawn } = require('child_process');
-const fs = require('fs');
 
-const keyPath = '/home/villen/Downloads/villenshare.pem';
-const userHost = 'ubuntu@100.54.65.225';
+const keyPath = process.env.SSH_KEY_PATH;
+const userHost = process.env.EC2_HOST;
+
+if (!keyPath || !userHost) {
+    console.error('Missing required env vars: SSH_KEY_PATH and EC2_HOST (e.g. ubuntu@<host>)');
+    process.exit(1);
+}
 
 async function runSSH(cmd) {
     return new Promise((resolve, reject) => {
         const ssh = spawn('ssh', [
             '-i', keyPath,
-            '-o', 'StrictHostKeyChecking=no',
+            '-o', 'StrictHostKeyChecking=accept-new',
             userHost,
             cmd
         ], { stdio: 'inherit', shell: false });
