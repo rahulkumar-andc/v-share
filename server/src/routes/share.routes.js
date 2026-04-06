@@ -2,8 +2,16 @@ import { Router } from 'express';
 import archiver from 'archiver';
 import { getSession, deleteSession } from '../services/session.service.js';
 import { generatePresignedGetUrl, getFileStream, deleteFilesFromS3 } from '../services/s3.service.js';
+import { isValidUuid, sanitizeRelativePath } from '../utils/validation.js';
 
 const router = Router();
+
+router.param('uuid', (req, res, next, uuid) => {
+    if (!isValidUuid(uuid)) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Invalid share ID format.' });
+    }
+    next();
+});
 
 /**
  * GET /api/share/:uuid
@@ -124,11 +132,12 @@ router.get('/:uuid/download', async (req, res, next) => {
         // Pipe the archive output to the response directly
         archive.pipe(res);
 
-        // Stream each file from S3 into the archive
+        // Stream each file from S3 into the archive using sanitized paths
         for (const file of session.files) {
             try {
+                const safeEntryPath = sanitizeRelativePath(file.relativePath, file.name);
                 const stream = await getFileStream(file.s3Key);
-                archive.append(stream, { name: file.relativePath });
+                archive.append(stream, { name: safeEntryPath });
             } catch (fileErr) {
                 console.error(`Failed to stream file ${file.relativePath}:`, fileErr);
                 // Continue zipping the rest even if one file fails

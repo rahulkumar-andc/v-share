@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import config from '../config.js';
 import { deleteFilesFromS3 } from './s3.service.js';
+import { sanitizeFileName, sanitizeRelativePath, sanitizeContentType } from '../utils/validation.js';
 
 /** @type {Map<string, SessionData>} */
 const sessions = new Map();
@@ -52,20 +53,34 @@ export function createSession(files, burnAfterReading = false) {
 
     const sessionId = uuidv4();
     const now = new Date();
+    const seenPaths = new Set();
+
+    const sanitizedFiles = files.map(f => {
+        const safeName = sanitizeFileName(f.name);
+        const safeRelativePath = sanitizeRelativePath(f.relativePath, safeName);
+        if (seenPaths.has(safeRelativePath)) {
+            const err = new Error(`Duplicate relativePath "${safeRelativePath}" in upload payload.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        seenPaths.add(safeRelativePath);
+
+        return {
+            name: safeName,
+            size: f.size,
+            type: sanitizeContentType(f.type),
+            relativePath: safeRelativePath,
+            s3Key: `shares/${sessionId}/${safeRelativePath}`,
+        };
+    });
 
     const sessionData = {
         uuid: sessionId,
-        files: files.map(f => ({
-            name: f.name,
-            size: f.size,
-            type: f.type,
-            relativePath: f.relativePath || f.name,
-            s3Key: `shares/${sessionId}/${f.relativePath || f.name}`
-        })),
+        files: sanitizedFiles,
         createdAt: now,
         expiresAt: now.getTime() + (config.link.expiryMinutes * 60 * 1000),
         totalSize,
-        fileCount: files.length,
+        fileCount: sanitizedFiles.length,
         burnAfterReading,
         isBurning: false,
     };
