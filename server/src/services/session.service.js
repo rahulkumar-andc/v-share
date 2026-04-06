@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import config from '../config.js';
+import { deleteFilesFromS3 } from './s3.service.js';
 
 /** @type {Map<string, SessionData>} */
 const sessions = new Map();
@@ -84,6 +85,8 @@ export function getSession(uuid) {
 
     if (Date.now() > session.expiresAt) {
         sessions.delete(uuid);
+        const keys = session.files.map(f => f.s3Key);
+        deleteFilesFromS3(keys).catch(() => {});
         return null;
     }
 
@@ -99,14 +102,23 @@ export function deleteSession(uuid) {
 }
 
 /**
- * Clean up expired sessions. Runs periodically.
+ * Clean up expired sessions and their S3 objects. Runs periodically.
  */
-export function cleanupExpiredSessions() {
-    const now = new Date();
+export async function cleanupExpiredSessions() {
+    const now = Date.now();
+    const expiredKeys = [];
+
     for (const [id, session] of sessions) {
         if (now > session.expiresAt) {
             sessions.delete(id);
+            for (const f of session.files) {
+                expiredKeys.push(f.s3Key);
+            }
         }
+    }
+
+    if (expiredKeys.length > 0) {
+        await deleteFilesFromS3(expiredKeys);
     }
 }
 

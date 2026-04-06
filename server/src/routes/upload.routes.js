@@ -23,10 +23,10 @@ router.post('/init', async (req, res, next) => {
 
         // Validate each file entry
         for (const file of files) {
-            if (!file.name || typeof file.size !== 'number' || file.size <= 0) {
+            if (!file.name || typeof file.name !== 'string' || !Number.isInteger(file.size) || file.size <= 0) {
                 return res.status(400).json({
                     error: 'Invalid file entry',
-                    message: `File "${file.name || 'unknown'}" has invalid properties. Each file needs name, size > 0, and type.`,
+                    message: `File "${typeof file?.name === 'string' ? file.name : 'unknown'}" has invalid properties. Each file needs name and positive integer size.`,
                 });
             }
         }
@@ -34,10 +34,10 @@ router.post('/init', async (req, res, next) => {
         // Create session (validates total size internally)
         const { session } = createSession(files, burnAfterReading);
 
-        // Generate pre-signed PUT URLs for each file
+        // Generate pre-signed PUT URLs for each file (bound to exact ContentLength)
         const presignedUrls = await Promise.all(
             session.files.map(async (fileEntry) => {
-                const uploadUrl = await generatePresignedPutUrl(fileEntry.s3Key, fileEntry.type);
+                const uploadUrl = await generatePresignedPutUrl(fileEntry.s3Key, fileEntry.type, fileEntry.size);
                 return {
                     name: fileEntry.name,
                     relativePath: fileEntry.relativePath,
