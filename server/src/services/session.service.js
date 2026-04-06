@@ -128,7 +128,7 @@ export function getSession(uuid) {
     if (!session) return null;
 
     if (Date.now() > session.expiresAt) {
-        sessions.delete(uuid);
+        deleteSession(uuid);
         const keys = session.files.map(f => f.s3Key);
         deleteFilesFromS3(keys).catch(() => {});
         return null;
@@ -159,7 +159,7 @@ export async function cleanupExpiredSessions() {
 
     for (const [id, session] of sessions) {
         if (now > session.expiresAt) {
-            sessions.delete(id);
+            deleteSession(id);
             for (const f of session.files) {
                 expiredKeys.push(f.s3Key);
             }

@@ -10,6 +10,11 @@ await new Promise((resolve) => {
         const chunks = [];
         req.on('data', (c) => chunks.push(c));
         req.on('end', () => {
+            if (req.method === 'GET') {
+                res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+                res.end('mock-file-payload');
+                return;
+            }
             deletedBatches.push(Buffer.concat(chunks).toString('utf8'));
             res.writeHead(200, { 'Content-Type': 'application/xml' });
             res.end('<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></DeleteResult>');
@@ -99,8 +104,16 @@ test('POST /api/upload/init enforces validation, traversal protection, and file 
             body: JSON.stringify(body),
         });
 
+    // Non-object file entry (null) returns 400 instead of 500
+    let res = await postInit({ files: [null] });
+    assert.equal(res.status, 400);
+
+    // Non-object top-level array returns 400
+    res = await postInit([]);
+    assert.equal(res.status, 400);
+
     // Path traversal blocked
-    let res = await postInit({
+    res = await postInit({
         files: [{ name: 'ok.txt', size: 100, type: 'text/plain', relativePath: '../../evil.txt' }],
     });
     assert.equal(res.status, 400);
@@ -185,6 +198,19 @@ test('burn-after-reading enforces single access and blocks unauthorized /downloa
         headers: { 'X-Forwarded-For': '198.51.100.4' },
     });
     assert.equal(wrongTokenDl.status, 410);
+
+    // Single valid burnToken /download succeeds, second attempt returns 410 Gone
+    const validDl = await fetch(`${baseUrl}/api/share/${sessionId}/download?token=${shareBody.burnToken}`, {
+        headers: { 'X-Forwarded-For': '198.51.100.4' },
+    });
+    assert.equal(validDl.status, 200);
+    assert.match(validDl.headers.get('content-type') || '', /application\/zip/);
+    await validDl.arrayBuffer();
+
+    const replayDl = await fetch(`${baseUrl}/api/share/${sessionId}/download?token=${shareBody.burnToken}`, {
+        headers: { 'X-Forwarded-For': '198.51.100.4' },
+    });
+    assert.equal(replayDl.status, 410);
 
     deleteSession(sessionId);
 });

@@ -14,6 +14,10 @@ const router = Router();
  */
 router.post('/init', async (req, res, next) => {
     try {
+        if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+            return res.status(400).json({ error: 'Bad Request', message: 'Invalid JSON body.' });
+        }
+
         const { files, burnAfterReading = false } = req.body;
 
         if (!files || !Array.isArray(files) || files.length === 0) {
@@ -36,7 +40,9 @@ router.post('/init', async (req, res, next) => {
 
         // Validate each file entry
         for (const file of files) {
-            if (!file.name || typeof file.name !== 'string' || !Number.isInteger(file.size) || file.size <= 0) {
+            if (!file || typeof file !== 'object' || Array.isArray(file) ||
+                !file.name || typeof file.name !== 'string' ||
+                !Number.isInteger(file.size) || file.size <= 0) {
                 return res.status(400).json({
                     error: 'Invalid file entry',
                     message: `File "${typeof file?.name === 'string' ? file.name : 'unknown'}" has invalid properties. Each file needs name and positive integer size.`,
