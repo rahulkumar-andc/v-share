@@ -20,10 +20,16 @@ const config = {
 
     upload: {
         maxSizeMB: parseInt(process.env.MAX_UPLOAD_SIZE_MB, 10) || 20,
+        maxFilesPerSession: parseInt(process.env.MAX_FILES_PER_SESSION, 10) || 100,
+        maxActiveSessions: parseInt(process.env.MAX_ACTIVE_SESSIONS, 10) || 1000,
         get maxSizeBytes() {
             return this.maxSizeMB * 1024 * 1024;
         },
     },
+
+    allowedOrigins: process.env.ALLOWED_ORIGINS
+        ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim()).filter(Boolean)
+        : ['https://villen.me', 'https://www.villen.me'],
 
     link: {
         expiryMinutes: parseInt(process.env.LINK_EXPIRY_MINUTES, 10) || 30,

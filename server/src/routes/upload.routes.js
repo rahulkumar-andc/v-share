@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createSession } from '../services/session.service.js';
 import { generatePresignedPutUrl } from '../services/s3.service.js';
+import config from '../config.js';
 
 const router = Router();
 
@@ -13,13 +14,25 @@ const router = Router();
  */
 router.post('/init', async (req, res, next) => {
     try {
-        const { files } = req.body;
+        const { files, burnAfterReading = false } = req.body;
 
         if (!files || !Array.isArray(files) || files.length === 0) {
             return res.status(400).json({ error: 'Bad Request', message: 'No files provided in metadata payload.' });
         }
 
-        const { burnAfterReading = false } = req.body;
+        if (files.length > config.upload.maxFilesPerSession) {
+            return res.status(400).json({
+                error: 'Too many files',
+                message: `Cannot share more than ${config.upload.maxFilesPerSession} files in a single session.`,
+            });
+        }
+
+        if (typeof burnAfterReading !== 'boolean') {
+            return res.status(400).json({
+                error: 'Bad Request',
+                message: 'burnAfterReading must be a boolean.',
+            });
+        }
 
         // Validate each file entry
         for (const file of files) {

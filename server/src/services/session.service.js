@@ -51,6 +51,32 @@ export function createSession(files, burnAfterReading = false) {
         throw error;
     }
 
+    if (files.length > config.upload.maxFilesPerSession) {
+        const error = new Error(`Too many files (max ${config.upload.maxFilesPerSession}).`);
+        error.statusCode = 400;
+        throw error;
+    }
+
+    // Evict expired sessions before enforcing active session cap
+    if (sessions.size >= config.upload.maxActiveSessions) {
+        const nowMs = Date.now();
+        const expiredKeys = [];
+        for (const [id, s] of sessions) {
+            if (nowMs > s.expiresAt) {
+                deleteSession(id);
+                for (const f of s.files) expiredKeys.push(f.s3Key);
+            }
+        }
+        if (expiredKeys.length > 0) {
+            deleteFilesFromS3(expiredKeys).catch(() => {});
+        }
+        if (sessions.size >= config.upload.maxActiveSessions) {
+            const error = new Error('Server is temporarily at capacity. Please try again later.');
+            error.statusCode = 503;
+            throw error;
+        }
+    }
+
     const sessionId = uuidv4();
     const now = new Date();
     const seenPaths = new Set();
