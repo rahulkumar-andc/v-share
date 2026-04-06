@@ -8,6 +8,10 @@ const s3Client = new S3Client({
         accessKeyId: config.aws.accessKeyId,
         secretAccessKey: config.aws.secretAccessKey,
     },
+    ...(config.aws.endpoint && {
+        endpoint: config.aws.endpoint,
+        forcePathStyle: true,
+    }),
 });
 
 /**
